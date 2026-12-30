@@ -412,6 +412,12 @@ class NeonizeAdapter:
 
         return list(by_jid.values())
 
+    def send_direct_message(self, phone: str, text: str) -> None:
+        if self._client is None or not self._client.is_connected:
+            raise RuntimeError("WhatsApp client is not connected")
+        jid = build_jid(phone, server="s.whatsapp.net")
+        self._client.send_message(jid, text)
+
     def request_group_history(
         self,
         *,

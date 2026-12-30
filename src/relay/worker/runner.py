@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import logging
 import queue
 import signal
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -21,6 +23,7 @@ from relay.db.models import (
     CommandStatus,
     ConnectionStatus,
     Issue,
+    LinearConfig,
     WhatsAppConnection,
     WhatsAppGroup,
     WorkerCommand,
@@ -33,6 +36,7 @@ from relay.services.issue_processor import (
     process_incoming_message,
     upsert_lid_mapping,
 )
+from relay.services.linear_service import SEND_WHATSAPP_MESSAGES_COMMAND, sync_pending_issues_to_linear
 from relay.services.seed import seed_defaults
 from relay.services.sync_service import run_reconciliation
 from relay.worker.neonize_adapter import DiscoveredGroup, NeonizeAdapter, RawMessageEvent
@@ -137,7 +141,7 @@ class RelayWorker:
         self.stop_event = threading.Event()
         self.event_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.scheduler = BackgroundScheduler()
-        self._current_schedule: tuple[str, str] | None = None
+        self._job_schedules: dict[str, tuple[str, str] | None] = {}
         self._wa_thread: threading.Thread | None = None
         self._manual_disconnect = False
         self._last_reconnect_attempt = time.monotonic()
@@ -205,29 +209,66 @@ class RelayWorker:
             app_settings = db.execute(select(AppSettings).order_by(AppSettings.id.asc())).scalars().first()
             if app_settings is None:
                 return
-            desired = (app_settings.daily_sync_time, app_settings.timezone)
-        if desired == self._current_schedule:
+            linear_config = (
+                db.execute(select(LinearConfig).order_by(LinearConfig.id.asc())).scalars().first()
+            )
+            reconciliation_schedule = (app_settings.daily_sync_time, app_settings.timezone)
+            linear_schedule = None
+            if (
+                linear_config is not None
+                and linear_config.encrypted_api_key
+                and linear_config.team_id
+                and linear_config.auto_sync_enabled
+            ):
+                linear_schedule = (linear_config.daily_sync_time, app_settings.timezone)
+        self._ensure_daily_job("daily_reconciliation", self._run_scheduled_sync, reconciliation_schedule)
+        self._ensure_daily_job("daily_linear_sync", self._run_scheduled_linear_sync, linear_schedule)
+
+    def _ensure_daily_job(
+        self, job_id: str, func: Callable[[], None], schedule: tuple[str, str] | None
+    ) -> None:
+        """Converge the APScheduler job `job_id` to `schedule` (HH:MM, tz); None removes it."""
+        if schedule == self._job_schedules.get(job_id):
             return
-        sync_time, tz_name = desired
+        if schedule is None:
+            if self.scheduler.get_job(job_id) is not None:
+                self.scheduler.remove_job(job_id)
+            self._job_schedules[job_id] = None
+            logger.info("Removed daily job", extra={"job_id": job_id})
+            return
+        sync_time, tz_name = schedule
         try:
             hour_str, minute_str = sync_time.split(":", 1)
-            tz = ZoneInfo(tz_name)
-            trigger = CronTrigger(hour=int(hour_str), minute=int(minute_str), timezone=tz)
+            trigger = CronTrigger(hour=int(hour_str), minute=int(minute_str), timezone=ZoneInfo(tz_name))
             self.scheduler.add_job(
-                self._run_scheduled_sync,
+                func,
                 trigger=trigger,
-                id="daily_reconciliation",
+                id=job_id,
                 replace_existing=True,
                 coalesce=True,
                 max_instances=1,
             )
-            self._current_schedule = desired
+            self._job_schedules[job_id] = schedule
             logger.info(
-                "Configured daily reconciliation schedule",
-                extra={"daily_sync_time": sync_time, "timezone": tz_name},
+                "Configured daily job",
+                extra={"job_id": job_id, "daily_sync_time": sync_time, "timezone": tz_name},
             )
         except Exception:
-            logger.exception("Invalid sync schedule configuration", extra={"schedule": desired})
+            logger.exception("Invalid daily job schedule", extra={"job_id": job_id, "schedule": schedule})
+
+    def _run_scheduled_linear_sync(self) -> None:
+        logger.info("Running scheduled daily Linear sync")
+        try:
+            with SessionLocal() as db:
+                run = sync_pending_issues_to_linear(db, trigger_type="daily")
+                summary = {
+                    "status": run.status,
+                    "issues_count": run.issues_count,
+                    "linear_issue": run.linear_issue_identifier,
+                }
+            logger.info("Scheduled daily Linear sync finished", extra=summary)
+        except Exception:
+            logger.exception("Scheduled daily Linear sync failed")
 
     def _run_scheduled_sync(self) -> None:
         logger.info("Running scheduled daily reconciliation")
@@ -344,6 +385,8 @@ class RelayWorker:
                     elif cmd.command == "sync_now":
                         requester = self.adapter if self.adapter.is_connected else None
                         run_reconciliation(db, requester=requester)
+                    elif cmd.command == SEND_WHATSAPP_MESSAGES_COMMAND:
+                        self._send_whatsapp_messages(json.loads(cmd.payload_json or "{}"))
                     else:
                         raise ValueError(f"Unknown worker command: {cmd.command}")
                     cmd.status = CommandStatus.COMPLETED.value
@@ -355,6 +398,21 @@ class RelayWorker:
                 finally:
                     cmd.processed_at = utc_now()
                     db.commit()
+
+    def _send_whatsapp_messages(self, payload: dict[str, Any]) -> None:
+        recipients: list[str] = payload.get("recipients") or []
+        message: str = payload.get("message") or ""
+        if not self.adapter.is_connected:
+            raise RuntimeError("WhatsApp is not connected")
+        failed: list[str] = []
+        for phone in recipients:
+            try:
+                self.adapter.send_direct_message(phone, message)
+            except Exception:
+                logger.exception("Failed sending WhatsApp message", extra={"phone": phone})
+                failed.append(phone)
+        if failed:
+            raise RuntimeError(f"Failed to send WhatsApp message to: {', '.join(failed)}")
 
     def _update_heartbeat(self) -> None:
         with SessionLocal() as db:

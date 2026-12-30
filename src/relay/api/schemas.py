@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class LoginRequest(BaseModel):
@@ -134,6 +134,9 @@ class IssueSummaryOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     last_message_at: datetime
+    linear_issue_identifier: str | None = None
+    linear_issue_url: str | None = None
+    linear_synced_at: datetime | None = None
 
 
 class IssueListOut(BaseModel):
@@ -202,3 +205,87 @@ class DashboardSummaryOut(BaseModel):
     issues_by_group: list[GroupCountOut]
     recent_issues: list[IssueSummaryOut]
     latest_activity: list[RecentActivityOut]
+
+
+class LinearTeamOut(BaseModel):
+    id: str
+    key: str
+    name: str
+
+
+class LinearTeamsOut(BaseModel):
+    workspace_name: str | None
+    teams: list[LinearTeamOut]
+
+
+class LinearConnectRequest(BaseModel):
+    api_key: str = Field(min_length=1, max_length=512)
+
+
+class LinearReportRecipientOut(BaseModel):
+    name: str = Field(default="", max_length=120)
+    phone: str = Field(min_length=7, max_length=32)
+
+
+class LinearReportRecipientIn(BaseModel):
+    name: str = Field(default="", max_length=120)
+    phone: str = Field(min_length=7, max_length=32)
+
+
+class LinearConfigUpdateRequest(BaseModel):
+    team_id: str | None = Field(default=None, max_length=128)
+    team_name: str | None = Field(default=None, max_length=255)
+    daily_sync_time: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    issue_title_template: str = Field(min_length=1, max_length=200)
+    auto_sync_enabled: bool
+    report_recipients: list[LinearReportRecipientIn] = Field(default_factory=list)
+
+    @field_validator("team_id", "team_name")
+    @classmethod
+    def _blank_to_none(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+    @field_validator("issue_title_template")
+    @classmethod
+    def _non_blank_template(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Issue title template must not be blank")
+        return cleaned
+
+
+class LinearSyncRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    trigger_type: str
+    sync_date: str
+    title: str
+    linear_issue_id: str | None
+    linear_issue_identifier: str | None
+    linear_issue_url: str | None
+    issues_count: int
+    status: str
+    error: str | None
+    created_at: datetime
+
+
+class LinearStatusOut(BaseModel):
+    connected: bool
+    has_api_key: bool
+    workspace_name: str | None
+    team_id: str | None
+    team_name: str | None
+    daily_sync_time: str
+    issue_title_template: str
+    auto_sync_enabled: bool
+    timezone: str
+    pending_issues_count: int
+    synced_issues_count: int
+    last_synced_at: datetime | None
+    last_sync_status: str
+    last_sync_error: str | None
+    last_linear_issue_identifier: str | None
+    last_linear_issue_url: str | None
+    report_recipients: list[LinearReportRecipientOut]
+    recent_runs: list[LinearSyncRunOut]
