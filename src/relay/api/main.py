@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from relay.api.routes import auth, dashboard, issues, sync, whatsapp
+from relay.api.routes import auth, dashboard, issues, linear, sync, whatsapp
 from relay.api.routes import settings as settings_routes
 from relay.config import get_settings
 from relay.db.base import Base
@@ -57,6 +57,7 @@ def create_app() -> FastAPI:
     app.include_router(issues.router)
     app.include_router(settings_routes.router)
     app.include_router(sync.router)
+    app.include_router(linear.router)
 
     return app
 

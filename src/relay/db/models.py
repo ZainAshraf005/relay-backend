@@ -147,6 +147,11 @@ class Issue(Base):
         UTCDateTime(), nullable=False, default=utc_now, onupdate=utc_now
     )
     last_message_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
+    # None means the issue is still pending for Linear; set once a sync includes it.
+    linear_issue_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    linear_issue_identifier: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    linear_issue_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    linear_synced_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     source_group: Mapped[WhatsAppGroup] = relationship(back_populates="issues")
     messages: Mapped[list[IssueMessage]] = relationship(
@@ -218,6 +223,62 @@ class LidMapping(Base):
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), nullable=False, default=utc_now, onupdate=utc_now
     )
+
+
+class LinearSyncTrigger(StrEnum):
+    DAILY = "daily"
+    MANUAL = "manual"
+
+
+class LinearSyncRunStatus(StrEnum):
+    SUCCESS = "success"
+    SKIPPED = "skipped"
+    FAILED = "failed"
+
+
+class LinearConfig(Base):
+    """Single-row Linear integration config."""
+
+    __tablename__ = "linear_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    workspace_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    team_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    team_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    daily_sync_time: Mapped[str] = mapped_column(String(8), nullable=False, default="11:00")
+    issue_title_template: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="Reported issues on [date]"
+    )
+    auto_sync_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    last_sync_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=SyncStatus.NEVER.value
+    )
+    last_sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_linear_issue_identifier: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_linear_issue_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # JSON list of {"name", "phone"}; phones are digits only (see linear_service.normalize_phone).
+    report_recipients_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+
+class LinearSyncRun(Base):
+    __tablename__ = "linear_sync_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    trigger_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    sync_date: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    linear_issue_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    linear_issue_identifier: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    linear_issue_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    issues_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utc_now)
 
 
 class WorkerCommand(Base):

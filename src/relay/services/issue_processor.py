@@ -19,7 +19,12 @@ from relay.db.models import (
     SyncCheckpoint,
     WhatsAppGroup,
 )
-from relay.services.tag_matcher import extract_issue_title, matches_leading_tag
+from relay.services.tag_matcher import (
+    extract_followup_title,
+    extract_issue_title,
+    is_bare_tag_title,
+    matches_leading_tag,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -283,6 +288,10 @@ def process_incoming_message(db: Session, incoming: IncomingMessage) -> Processi
                     target_issue.last_message_at = msg_ts
                 if not target_issue.created_by_sender_name and sender_name:
                     target_issue.created_by_sender_name = sender_name
+                if is_bare_tag_title(target_issue.title, app_settings.issue_tag):
+                    promoted_title = extract_followup_title(text)
+                    if promoted_title is not None:
+                        target_issue.title = promoted_title
                 target_issue.updated_at = utc_now()
 
             issue_message = IssueMessage(

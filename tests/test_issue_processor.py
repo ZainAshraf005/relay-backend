@@ -230,3 +230,46 @@ def test_dynamic_tag_change_no_restart(db_session: Session, monitored_group: Wha
     )
     assert r_old.action == ProcessingAction.IGNORED_NO_MATCH
     assert r_new.action == ProcessingAction.CREATED_ISSUE
+
+
+def _msg(mid: str, gid: str, text: str, ts: datetime) -> IncomingMessage:
+    return IncomingMessage(mid, gid, "ali@s.whatsapp.net", None, "Ali", text, ts)
+
+
+def test_bare_tag_title_promoted_by_first_followup_only(
+    db_session: Session, monitored_group: WhatsAppGroup
+) -> None:
+    gid = monitored_group.external_group_id
+    r1 = process_incoming_message(db_session, _msg("bt1", gid, "#issue", _ts(9, 0)))
+    assert r1.action == ProcessingAction.CREATED_ISSUE
+    issue = db_session.get(Issue, r1.issue_id)
+    assert issue.title == "#issue"
+
+    r2 = process_incoming_message(db_session, _msg("bt2", gid, "server is down", _ts(9, 1)))
+    assert r2.action == ProcessingAction.APPENDED_MESSAGE and r2.issue_id == r1.issue_id
+    db_session.refresh(issue)
+    assert issue.title == "server is down"
+    assert issue.initial_message == "#issue"
+
+    process_incoming_message(db_session, _msg("bt3", gid, "still down", _ts(9, 2)))
+    db_session.refresh(issue)
+    assert issue.title == "server is down"
+
+
+def test_bare_tag_with_colon_promotes_first_line(db_session: Session, monitored_group: WhatsAppGroup) -> None:
+    gid = monitored_group.external_group_id
+    r1 = process_incoming_message(db_session, _msg("bc1", gid, "#issue:", _ts(9, 0)))
+    process_incoming_message(db_session, _msg("bc2", gid, "db timeout\nmore details", _ts(9, 3)))
+    issue = db_session.get(Issue, r1.issue_id)
+    db_session.refresh(issue)
+    assert issue.title == "db timeout"
+    assert issue.initial_message == "#issue:"
+
+
+def test_tagged_title_with_body_is_not_overwritten(db_session: Session, monitored_group: WhatsAppGroup) -> None:
+    gid = monitored_group.external_group_id
+    r1 = process_incoming_message(db_session, _msg("bn1", gid, "#issue POS down", _ts(9, 0)))
+    process_incoming_message(db_session, _msg("bn2", gid, "it shows error 500", _ts(9, 1)))
+    issue = db_session.get(Issue, r1.issue_id)
+    db_session.refresh(issue)
+    assert issue.title == "POS down"

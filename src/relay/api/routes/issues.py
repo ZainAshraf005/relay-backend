@@ -36,6 +36,9 @@ def _to_summary(issue: Issue, message_count: int) -> IssueSummaryOut:
         created_at=issue.created_at,
         updated_at=issue.updated_at,
         last_message_at=issue.last_message_at,
+        linear_issue_identifier=issue.linear_issue_identifier,
+        linear_issue_url=issue.linear_issue_url,
+        linear_synced_at=issue.linear_synced_at,
     )
 
 
