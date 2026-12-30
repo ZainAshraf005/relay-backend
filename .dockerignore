@@ -1,0 +1,10 @@
+.venv
+__pycache__
+*.pyc
+*.sqlite3
+*.sqlite3-*
+*.db
+.relay_worker.lock
+.pytest_cache
+.ruff_cache
+.env

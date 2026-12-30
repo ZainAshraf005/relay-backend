@@ -1,0 +1,45 @@
+[project]
+name = "relay"
+version = "0.1.0"
+description = "Relay — Internal WhatsApp Issue Collector"
+readme = "README.md"
+authors = [
+    { name = "M Zain Ashraf", email = "jzain7345@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.14",
+    "apscheduler>=3.10,<4",
+    "fastapi[standard]>=0.170.4",
+    "neonize>=0.15.0",
+    "psycopg[binary]>=3.2",
+    "pydantic-settings>=2.6",
+    "pyjwt>=2.10",
+    "segno>=1.6",
+    "sqlalchemy>=2.0.36",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[project.scripts]
+relay = "relay:main"
+relay-worker = "relay.worker.runner:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008", "E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
